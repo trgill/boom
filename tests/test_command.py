@@ -42,7 +42,9 @@ from boom.osprofile import (
     OsProfile,
     load_profiles,
     drop_profiles,
+    profiles_loaded,
     get_os_profile_by_id,
+    boom_profiles_path,
 )
 from boom.bootloader import (
     BootParams,
@@ -51,7 +53,12 @@ from boom.bootloader import (
     find_entries,
     boom_entries_path,
 )
-from boom.hostprofile import load_host_profiles, drop_host_profiles
+from boom.hostprofile import (
+    load_host_profiles,
+    drop_host_profiles,
+    host_profiles_loaded,
+    boom_host_profiles_path,
+)
 from boom.command import (
     I_BACKUP,
     clone_entry,
@@ -1432,6 +1439,32 @@ class CommandTests(unittest.TestCase):
         # Clean up osp
         osp.delete_profile()
 
+    def test_create_host_duplicate_not_loaded(self):
+        """Test that create_host() raises an error for a duplicate
+            identity when existing host profiles are present on disk but
+            not loaded into memory (boom-boot #425).
+        """
+        host_file = join(boom_host_profiles_path(),
+                         "076d1f624a9afd3e9d7fc65f88ed7255bc51a03a-localhost.host")
+        with open(host_file, encoding="utf8") as f:
+            host_before = f.read()
+
+        # Simulate a fresh process: the host profiles on disk have not
+        # been loaded into memory.
+        drop_host_profiles()
+        self.assertFalse(host_profiles_loaded())
+
+        with self.assertRaises(ValueError) as cm:
+            create_host(machine_id="611f38fd887d41dea7ffffffffffff",
+                        host_name="localhost.localdomain",
+                        os_id="d4439b7d2f928c39f1160c0b0291407e5990b9e0")
+
+        self.assertIn("Profile already exists", str(cm.exception))
+
+        # The existing host profile must not have been overwritten.
+        with open(host_file, encoding="utf8") as f:
+            self.assertEqual(f.read(), host_before)
+
     def test_delete_hosts_no_match(self):
         with self.assertRaises(IndexError) as cm:
             delete_hosts(Selection(host_id="nomatch"))
@@ -2117,6 +2150,70 @@ class CommandTests(unittest.TestCase):
         r = boom.command._create_profile_cmd(args, None, None, None)
         self.assertEqual(r, 0)
 
+    def test__create_profile_cmd_from_os_release_duplicate(self):
+        """Test that creating an OsProfile from an os-release file is
+            rejected when an existing profile with the same identity is
+            present on disk but not loaded (boom-boot #425).
+        """
+        test_os_release = "tests/os-release/test-os-release"
+
+        args = MockArgs()
+        args.uname_pattern = "test1"
+        args.os_release = test_os_release
+        r = boom.command._create_profile_cmd(args, None, None, None)
+        self.assertEqual(r, 0)
+
+        def _profile_contents():
+            return {
+                pf: open(join(boom_profiles_path(), pf), encoding="utf8").read()
+                for pf in listdir(boom_profiles_path())
+                if pf.endswith(".profile")
+            }
+
+        profiles_before = _profile_contents()
+
+        # Simulate a fresh process: the profile just written exists on
+        # disk but has not been loaded into memory.
+        drop_profiles()
+        self.assertFalse(profiles_loaded())
+
+        args = MockArgs()
+        args.uname_pattern = "other"
+        args.os_release = test_os_release
+        err = StringIO()
+        with redirect_stderr(err):
+            r = boom.command._create_profile_cmd(args, None, None, None)
+        self.assertEqual(r, 1)
+        self.assertIn("Profile already exists", err.getvalue())
+
+        # The existing profile must not have been overwritten.
+        self.assertEqual(_profile_contents(), profiles_before)
+
+    def test_create_profile_duplicate_not_loaded(self):
+        """Test that create_profile() raises an error for a duplicate
+            identity when existing profiles are present on disk but not
+            loaded into memory (boom-boot #425).
+        """
+        profiles_path = boom_profiles_path()
+        (newos_profile, ) = glob(join(profiles_path, "*-newos1.profile"))
+        with open(newos_profile, encoding="utf8") as f:
+            profile_before = f.read()
+
+        # Simulate a fresh process: the profiles on disk have not been
+        # loaded into memory.
+        drop_profiles()
+        self.assertFalse(profiles_loaded())
+
+        with self.assertRaises(ValueError) as cm:
+            create_profile("NewOs", "newos", "1 (Server Edition)", "1",
+                           uname_pattern="no1")
+
+        self.assertIn("Profile already exists", str(cm.exception))
+
+        # The existing profile must not have been overwritten.
+        with open(newos_profile, encoding="utf8") as f:
+            self.assertEqual(f.read(), profile_before)
+
     def test__create_profile_cmd_invalid_identifier(self):
         """Test that _create_profile_cmd() rejects an identifier arg.
         """
@@ -2414,6 +2511,10 @@ class CommandTests(unittest.TestCase):
         args = MockArgs()
         args.host_id = "5ebcb1f"
         args.host_name = "new_host"
+        # The clone must have a new identity: cloning with the same
+        # machine_id and label would give the same host_id as the
+        # original profile (boom-boot #425).
+        args.machine_id = "fedcba9876543210fedcba9876543210"
         r = boom.command._clone_host_cmd(args, None, None, None)
         self.assertEqual(r, 0)
 

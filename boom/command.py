@@ -68,6 +68,8 @@ from boom.osprofile import (
     find_profiles,
     match_os_profile_by_version,
     boom_profiles_path,
+    load_profiles,
+    profiles_loaded,
 )
 from boom.report import (
     REP_STR,
@@ -103,6 +105,8 @@ from boom.hostprofile import (
     HostProfile,
     find_host_profiles,
     boom_host_profiles_path,
+    load_host_profiles,
+    host_profiles_loaded,
 )
 from boom.legacy import (
     BOOM_LOADER_GRUB1,
@@ -1855,6 +1859,14 @@ def create_profile(
     """
     profile_data = profile_data or {}
 
+    # Profiles are loaded lazily: in a fresh process the in-memory
+    # profile set is empty and the duplicate identity check in
+    # OsProfile._append_profile() would pass, silently overwriting
+    # the existing on-disk profile. Ensure that any profiles already
+    # present on disk are loaded first.
+    if not profiles_loaded():
+        load_profiles()
+
     def _have_key(pd, arg, key):
         val = arg if arg is not None else pd.get(key)
         return bool(val) and str(val).strip() != ""
@@ -2218,6 +2230,13 @@ def create_host(
     """
 
     host_data = host_data or {}
+
+    # Host profiles are loaded lazily: ensure that any host profiles
+    # already present on disk are loaded so that the duplicate
+    # identity check in HostProfile._append_profile() is reached and
+    # an existing profile is not silently overwritten.
+    if not host_profiles_loaded():
+        load_host_profiles()
 
     def _have_key(hd, arg, key):
         val = arg if arg is not None else hd.get(key)

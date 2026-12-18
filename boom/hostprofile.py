@@ -693,7 +693,7 @@ class HostProfile(BoomProfile):
         self.__set_os_profile()
 
         self._generate_id()
-        _host_profiles.append(self)
+        self._append_profile()
 
     # We use properties for the HostProfile attributes: this is to
     # allow the values to be stored in a dictionary. Although
